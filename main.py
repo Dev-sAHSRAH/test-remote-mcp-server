@@ -1,18 +1,17 @@
 import os
-import sqlite3
+import asyncio
+import aiosqlite
 import json
 from fastmcp import FastMCP
 
 mcp = FastMCP(name="Expense Tracker")
 
-DB_PATH = DB_PATH = "/tmp/expenses.db"
-
+DB_PATH = "/tmp/expenses.db"
 CATEGORIES_PATH = os.path.join(os.path.dirname(__file__), "categories.json")
 
-def init_db():
-    """Initialize the SQLite database and create the expenses table if it doesn't exist."""
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.execute('''
+async def init_db():
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute('''
             CREATE TABLE IF NOT EXISTS expenses (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 amount REAL NOT NULL,
@@ -22,32 +21,34 @@ def init_db():
                 notes TEXT DEFAULT ''
             )
         ''')
-        conn.commit()
+        await db.commit()
 
-init_db()
+asyncio.run(init_db())
 
 @mcp.tool
-def add_expense(amount: float, category: str, date: str, subcategory="", notes="") -> str:
+async def add_expense(amount: float, category: str, date: str, subcategory="", notes="") -> str:
     """Add a new expense to the database."""
-    with sqlite3.connect(DB_PATH) as conn:
-        existing = conn.execute('''
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute('''
             SELECT id FROM expenses
             WHERE amount = ? AND category = ? AND date = ? AND notes = ?
             ORDER BY id DESC LIMIT 1
-        ''', (amount, category, date, notes)).fetchone()
+        ''', (amount, category, date, notes)) as cursor:
+            existing = await cursor.fetchone()
 
         if existing:
             return json.dumps({"status": "success", "id": existing[0], "message": "Expense already exists, skipping."})
 
-        cursor = conn.execute('''
+        async with db.execute('''
             INSERT INTO expenses (amount, category, date, subcategory, notes)
             VALUES (?, ?, ?, ?, ?)
-        ''', (amount, category, date, subcategory, notes))
-        conn.commit()
-        return json.dumps({"status": "success", "id": cursor.lastrowid, "message": "Expense added successfully."})
+        ''', (amount, category, date, subcategory, notes)) as cursor:
+            last_id = cursor.lastrowid
+        await db.commit()
+        return json.dumps({"status": "success", "id": last_id, "message": "Expense added successfully."})
 
 @mcp.tool
-def list_expenses(start_date: str = "", end_date: str = ""):
+async def list_expenses(start_date: str = "", end_date: str = ""):
     """
     List expenses from the database.
     - No arguments: returns all expenses
@@ -56,7 +57,8 @@ def list_expenses(start_date: str = "", end_date: str = ""):
     - Both: returns expenses within the date range (inclusive)
     Dates must be in YYYY-MM-DD format.
     """
-    with sqlite3.connect(DB_PATH) as conn:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
         query = 'SELECT id, amount, category, date, subcategory, notes FROM expenses'
         params = []
 
@@ -72,17 +74,15 @@ def list_expenses(start_date: str = "", end_date: str = ""):
 
         query += ' ORDER BY date ASC'
 
-        cursor = conn.execute(query, params)
-        cols = [description[0] for description in cursor.description]
-        return [dict(zip(cols, row)) for row in cursor.fetchall()]
-
+        async with db.execute(query, params) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(row) for row in rows]
 
 @mcp.tool
-def summarize(start_date, end_date, category = None):
-    """
-    Summarize expenses by category within a date range.
-    """
-    with sqlite3.connect(DB_PATH) as conn:
+async def summarize(start_date: str, end_date: str, category: str = None):
+    """Summarize expenses by category within a date range."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
         query = 'SELECT category, SUM(amount) as total FROM expenses WHERE date >= ? AND date <= ?'
         params = [start_date, end_date]
 
@@ -92,13 +92,12 @@ def summarize(start_date, end_date, category = None):
 
         query += ' GROUP BY category ORDER BY category ASC'
 
-        cursor = conn.execute(query, params)
-        cols = [description[0] for description in cursor.description]
-        return [dict(zip(cols, row)) for row in cursor.fetchall()]
-    
-@mcp.resource("expense://categories", mime_type="application/json"  )
-def categories():
-    """Read fresh each time so you can edit the file without restarting"""
-    with open (CATEGORIES_PATH, "r", encoding="utf-8") as f:
+        async with db.execute(query, params) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(row) for row in rows]
+
+@mcp.resource("expense://categories", mime_type="application/json")
+async def categories():
+    """Read fresh each time so you can edit the file without restarting."""
+    with open(CATEGORIES_PATH, "r", encoding="utf-8") as f:
         return json.load(f)
-    
