@@ -5,7 +5,7 @@ from fastmcp import FastMCP
 
 mcp = FastMCP(name="Expense Tracker")
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "expenses.db")
+DB_PATH = DB_PATH = "/tmp/expenses.db"
 
 CATEGORIES_PATH = os.path.join(os.path.dirname(__file__), "categories.json")
 
