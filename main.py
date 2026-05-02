@@ -1,10 +1,8 @@
 import os
-import asyncio
 import aiosqlite
 import json
+from contextlib import asynccontextmanager
 from fastmcp import FastMCP
-
-mcp = FastMCP(name="Expense Tracker")
 
 DB_PATH = "/tmp/expenses.db"
 CATEGORIES_PATH = os.path.join(os.path.dirname(__file__), "categories.json")
@@ -23,7 +21,12 @@ async def init_db():
         ''')
         await db.commit()
 
-asyncio.run(init_db())
+@asynccontextmanager
+async def lifespan(server):
+    await init_db()
+    yield
+
+mcp = FastMCP(name="Expense Tracker", lifespan=lifespan)
 
 @mcp.tool
 async def add_expense(amount: float, category: str, date: str, subcategory="", notes="") -> str:
